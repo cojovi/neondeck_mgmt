@@ -8,12 +8,15 @@
 | `in_progress` | Actively being worked | Shown prominently on dashboard |
 | `waiting` | Paused on someone/something external, not hard-blocked | e.g. waiting on a shipment |
 | `blocked` | Cannot proceed | High-attention: red, pulsing, in ticker |
-| `done` | Finished | `completedAt` auto-set; struck through in UI |
+| `done` | Finished | `completedAt` auto-set; agent work remains prominent until its result is reviewed |
 | `archived` | Hidden from normal views | Soft delete; `archivedAt` set |
 
 Transitions: any → any is allowed (this is a personal tool, not a workflow engine). Helpers: `POST /tasks/:id/complete` → `done`; `POST /tasks/:id/archive` / `DELETE` → `archived`. Setting status back from `done` clears nothing automatically except `archivedAt` handling — `completedAt` stays as history.
 
 Agents changing task status **must supply a reason** (see AGENT_API.md).
+When an agent performed the task, `done` also requires a structured result with
+a direct user-facing summary. An unreviewed result is intentionally not styled
+like inert completed work. Human one-click completion does not require a result.
 
 ### Main tasks and subtasks
 

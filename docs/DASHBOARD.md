@@ -21,7 +21,7 @@ for kiosk mode.
 ├─────────────────┤ main-task rail + Done Today       ├─────────────────────────┤
 │ RECENT ACTIVITY │ each column shows a count and     │ UPCOMING DEADLINES      │
 │  color-coded by │ scrolls independently             │ IDEAS (mini list)       │
-│  note type      │                                   │ AI INSIGHT              │
+│  note type      │                                   │ TODAY’S CALENDAR        │
 └─────────────────┴──────────────────────────────────┴─────────────────────────┘
 │ FOOTER: version · fast capture · agent center · control panel · cadence     │
 └────────────────────────────────────────────────────────────────────────────┘
@@ -63,7 +63,9 @@ Everything comes from one call: `GET /api/v1/dashboard/state` (the bare `GET /ap
 }
 ```
 
-AI summaries are fetched separately via `GET /api/v1/ai/summaries` and displayed in the AI Insight panel.
+The right-rail Calendar card fetches status and sanitized current-day events
+separately from `/api/v1/integrations/google-calendar/*`. AI summaries remain
+available in Agent Center.
 
 ## Item selection rules
 
@@ -90,10 +92,11 @@ AI summaries are fetched separately via `GET /api/v1/ai/summaries` and displayed
 Pending approvals counter in the status bar increments in real time on `approval_requested` SSE events.
 
 `notification_created` events drive the global in-app pop-up stack and the
-dashboard notification bell. Gordon task completions, blockers, approval
+dashboard notification bell. Gordon result handoffs, blockers, approval
 requests, terminal integration failures, and chat replies are persisted until
-read. Optional browser notifications run only while a Key of Solomon tab is
-open and hidden.
+read. Opening a result leads to the task's structured answer; marking that
+result reviewed also marks its matching completion notification read. Optional
+browser notifications run only while a Key of Solomon tab is open and hidden.
 
 ## Animation settings
 
@@ -116,14 +119,11 @@ Set in Control Panel → Settings (`/app/settings`).
 
 The avatar also shows a numbered badge when there are pending approvals.
 
-## AI Insight panel
+## Today’s Calendar panel
 
-Displays the most recently generated AI summaries (requires AI provider configured in Settings). Tabs cycle between available summary types:
-
-- **Today's Focus** — what to work on today
-- **What's Blocked** — blockers and how to unblock them
-- **Week Progress** — what moved this week
-- **Ideas to Revisit** — ideas worth reconsidering
-- **Agent Suggestions** — what the agent recommends
-
-Generate summaries from the Agent Center (`/app/agent`) or via `POST /api/v1/ai/summaries/:type`.
+Shows the primary Google Calendar for the configured current day: all-day events
+first, timed events chronologically, current events highlighted, and completed
+timed events muted. Up to six events are visible, with a remaining count and
+links into Google Calendar. Disconnected, setup-required, reauthorization,
+empty-day, and temporary-error states route the owner to Settings without
+changing task data.

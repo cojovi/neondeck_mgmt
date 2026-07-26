@@ -50,9 +50,11 @@ npm run dev:frontend     # Vite on :5173 (HMR, proxies /api → :8787)
 - Enforced AI ownership: embedded AI structures intake; Gordon executes and deliberately extends plans
 - Agent Approval System: safe actions run immediately; gated actions show an entity snapshot, proposed changes, and decision notes before approval
 - AI Summaries: 5 summary types (Today's Focus, What's Blocked, Week Progress, Ideas to Revisit, Agent Suggestions) via Anthropic, OpenAI, OpenRouter, or local Ollama
-- Live dashboard: readable command-board typography, stable entity deep links, scrolling ticker, task grid, activity, and AI summaries
+- Live dashboard: readable command-board typography, stable entity deep links, scrolling ticker, task grid, activity, and today-only Google Calendar
 - Agent Center: webhook/chat health, Gordon activity, effective approvals, persisted streaming chat, candidates, summaries, and audit trail
+- Structured agent result handoffs with answers, sources, next steps, verification, unread review state, and one-click acknowledgement
 - Persistent in-app notifications with actionable pop-ups, history, unread bell, and opt-in browser notifications
+- Server-side Google Calendar OAuth with encrypted credentials, a compact today view, and privacy-limited opt-in Gordon context
 - Realtime updates via Server-Sent Events
 - Soft-delete everywhere — nothing important is hard-deleted
 
@@ -78,6 +80,7 @@ The backend serves the compiled React SPA from `frontend/dist/` automatically �
 | [STATUS_RULES.md](./STATUS_RULES.md) | Status meanings and transitions |
 | [DASHBOARD.md](./DASHBOARD.md) | Dashboard zones, ticker rules, AI summaries, animation settings |
 | [WEBHOOKS.md](./WEBHOOKS.md) | Inbound webhook endpoints |
+| [GOOGLE_CAL_INTEGRATION.md](./GOOGLE_CAL_INTEGRATION.md) | Google OAuth setup, privacy boundary, dashboard, and Gordon sharing |
 | [EXAMPLES.md](./EXAMPLES.md) | Copy-paste curl examples for everything |
 
 ## Known limitations

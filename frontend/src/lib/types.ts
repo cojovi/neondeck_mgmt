@@ -1,6 +1,7 @@
 export type ProjectStatus = "planning" | "active" | "paused" | "blocked" | "completed" | "archived";
 export type TaskStatus = "todo" | "in_progress" | "waiting" | "blocked" | "done" | "archived";
 export type TaskSource = "user" | "agent" | "fast_capture" | "embedded_ai" | "webhook" | "idea_conversion" | "seed";
+export type TaskCompletionMode = "user" | "agent_result" | "agent_approved";
 export type IdeaStatus = "captured" | "reviewing" | "possible" | "converted" | "archived";
 export type Priority = "low" | "medium" | "high" | "urgent";
 export type NoteType = "note" | "progress" | "decision" | "blocker" | "agent_update";
@@ -32,6 +33,7 @@ export interface Task {
   parentTaskId?: string;
   parentTaskTitle?: string;
   source: TaskSource;
+  completionMode?: TaskCompletionMode;
   status: TaskStatus;
   priority?: Priority;
   dueDate?: string;
@@ -44,6 +46,12 @@ export interface Task {
   subtaskCount?: number;
   completedSubtaskCount?: number;
   subtaskPlanSource?: TaskSource | "mixed";
+  latestResultId?: string;
+  latestResultAgentName?: string;
+  latestResultSummary?: string;
+  latestResultCreatedAt?: string;
+  latestResultReviewedAt?: string;
+  resultPendingReview?: boolean;
 }
 
 export interface TaskDetailData extends Task {
@@ -51,6 +59,20 @@ export interface TaskDetailData extends Task {
   subtasks: Task[];
   notes: Note[];
   attachments: Attachment[];
+  results: TaskResult[];
+}
+
+export interface TaskResult {
+  id: string;
+  taskId: string;
+  agentName: string;
+  summary: string;
+  details?: string;
+  links: Array<{ label?: string; url: string }>;
+  nextSteps: string[];
+  verification?: string;
+  createdAt: string;
+  reviewedAt?: string;
 }
 
 export interface Idea {
@@ -170,6 +192,39 @@ export interface GordonChatMessage {
   completedAt?: string;
 }
 
+export interface GoogleCalendarIntegrationStatus {
+  enabled: boolean;
+  configured: boolean;
+  connected: boolean;
+  needsReauth: boolean;
+  destination: string;
+  missingConfiguration: string[];
+  calendarSummary: string | null;
+  timeZone: string;
+  connectedAt: string | null;
+  lastSuccessfulSyncAt: string | null;
+  lastError: string | null;
+  shareWithGordon: boolean;
+}
+
+export interface GoogleCalendarEvent {
+  id: string;
+  title: string;
+  start: string;
+  end: string;
+  allDay: boolean;
+  htmlLink?: string;
+  eventType: string;
+}
+
+export interface GoogleCalendarToday {
+  date: string;
+  timeZone: string;
+  fetchedAt: string;
+  calendarSummary: string | null;
+  events: GoogleCalendarEvent[];
+}
+
 export interface AppNotification {
   id: string;
   type: string;
@@ -249,6 +304,7 @@ export interface Settings {
   captureAutoClassify: string;
   captureAutoBreakdown: string;
   browserNotificationsEnabled: string;
+  shareTodayScheduleWithGordon: string;
 }
 
 export interface APIResponse<T> {

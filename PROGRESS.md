@@ -239,9 +239,10 @@ Added:
 
 Approval creation uses Gordon's token-bound identity. Approval resolution still happens from the local user-facing Agent Center through the full-access approval routes. Approval resolution emits an immediate wake event so Gordon can resume the gated action.
 
-## 5. Evidence-gated completion and enforced safety
+## 5. Result-gated completion and enforced safety
 
-The agent status route now distinguishes verified self-completion from user-approved completion.
+The agent status route now distinguishes a verified, usable agent handoff from
+user-approved completion.
 
 Gordon may complete work without a separate approval only when it sends:
 
@@ -250,15 +251,24 @@ Gordon may complete work without a separate approval only when it sends:
   "status": "done",
   "reason": "Implemented and verified the requested result",
   "completedByAgent": true,
-  "evidence": "Concise description of the observed proof"
+  "result": {
+    "summary": "Direct answer or outcome the owner needs",
+    "details": "Optional supporting detail",
+    "links": [{"label": "Deliverable or source", "url": "https://example.com"}],
+    "nextSteps": ["Optional suggested follow-up"],
+    "verification": "How the result was checked"
+  }
 }
 ```
 
 In that case:
 
 - Existing parent/subtask completion rules still apply.
-- The normal status-change note is created.
-- A separate progress note records the completion evidence.
+- Status, structured result, progress note, and audit action are atomic.
+- The result stays visually prominent until the owner marks it reviewed.
+- The task list shows a compact pending-result queue and concise result previews.
+- Legacy agent completions without a handoff are identified as missing a result.
+- A completion notification contains the actual result summary and opens the task.
 - The status-change action is logged under Gordon.
 
 If Gordon did not perform and verify the complete result, the request must include an approved `mark_complete` approval ID.
@@ -994,3 +1004,89 @@ The remaining remote activation steps are:
 
 The application is not intended to remain running as part of repository work.
 Any local server started for acceptance testing must be stopped after the test.
+
+---
+
+# Google Calendar Configuration Groundwork — July 16, 2026
+
+**Recorded:** July 16, 2026 at 3:50:07 AM CDT
+
+**Runtime status:** Design and private configuration contract documented; Google
+OAuth and dashboard Calendar runtime are not yet implemented or enabled.
+
+The Google Calendar integration boundary was clarified before implementation.
+All Google OAuth client configuration belongs to Key of Solomon's private,
+ignored `.env` on the MacBook running the application. None of those values
+belongs on Gordon's OpenClaw Mac Mini or inside its `.openclaw/workspace` folder.
+
+The repository environment template now includes disabled-by-default entries for
+the Google Calendar feature flag, OAuth web client ID and secret, exact redirect
+URI, current-day time zone, and local refresh-token encryption key. The template
+uses empty values instead of angle-bracket placeholders so it remains safe to
+source from a shell after real values are supplied.
+
+The proposed Gordon schedule integration is explicitly a separate, database-
+backed owner preference named `shareTodayScheduleWithGordon`, defaulting to
+`false`. Connecting Google Calendar will not silently share schedule data with
+Gordon. If the owner opts in after the Calendar runtime is implemented, Gordon
+will receive normalized event titles and times through `/agent/context/today`.
+Descriptions, locations, attendees, organizers, conference links, attachments,
+OAuth credentials, and raw Google API responses remain outside Gordon's context.
+
+This checkpoint changes the configuration example and canonical design/setup
+documentation only. It deliberately does not add a Settings switch that implies
+the OAuth connection already functions; that UI belongs with the actual Google
+OAuth, connection-status, today-events, and disconnect implementation.
+
+---
+
+# Complete Google Calendar Integration — July 16, 2026
+
+**Recorded:** July 16, 2026 at 4:25:56 AM CDT
+
+**Runtime status:** Repository implementation complete. Live Google consent is
+ready for the owner to initiate from Settings using the credentials already
+placed in the MacBook `.env`.
+
+Following the configuration-groundwork checkpoint, the complete Calendar
+runtime was added. Key of Solomon now implements Google's confidential web-
+server OAuth flow with a fixed `calendar.events.readonly` scope, offline access,
+one-time CSRF state, PKCE S256, an exact configured redirect URI, and automatic
+access-token refresh. OAuth state expires after ten minutes and is consumed
+before code exchange so it cannot be replayed.
+
+Google access and refresh credentials are serialized and encrypted at rest with
+AES-256-GCM. The encryption key is derived from the server-only Calendar
+encryption secret. Neither credentials nor Google client secrets enter frontend
+responses, agent responses, logs, documentation, or OpenClaw payloads.
+
+The backend adds full-token-only status, connect, today-events, forced-refresh,
+and disconnect endpoints plus the public, state-protected OAuth callback. The
+today query uses the configured IANA time zone, DST-correct local-midnight
+boundaries, expanded recurring events, chronological ordering, a one-minute
+cache, and a Google `fields` projection that requests only display-safe event
+properties. Disconnect attempts Google revocation, always removes the local
+credential, and disables schedule sharing.
+
+Settings now contains a complete Google Calendar control surface: environment
+readiness, connection status, safe calendar label, configured time zone, last
+successful sync, redacted error, Connect/Reconnect, Refresh, Disconnect, and the
+separate “Share today’s schedule with Gordon” preference. Connecting Calendar
+never enables Gordon sharing automatically.
+
+The live dashboard replaces the former AI Insight card with a compact Today’s
+Calendar card. It displays all-day and timed events, current/completed styling,
+up to six entries plus a remaining count, safe Google event links, and distinct
+setup, disconnected, reauthorization, empty-day, and temporary-error states.
+AI summaries remain available from Agent Center.
+
+When the owner opts in, `/api/v1/agent/context/today` includes only event title,
+start, end, and all-day state with the selected date and time zone. Event IDs,
+Google links, descriptions, locations, attendees, organizers, conference data,
+attachments, raw Google responses, and OAuth credentials remain excluded.
+
+Automated coverage verifies schema/default migration, full-token isolation,
+fixed scope and authorization host, PKCE and one-time state, encrypted-at-rest
+tokens, automatic refresh, sanitized event output, Gordon opt-in privacy,
+disconnect/revocation behavior, DST day boundaries, Settings preference flow,
+and dashboard event navigation.

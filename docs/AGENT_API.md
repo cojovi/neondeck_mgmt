@@ -77,12 +77,20 @@ Your morning briefing. Returns:
   "agentCandidates": [Task],
   "activeProjects": [Project],
   "recentNotes": [Note],
-  "pendingApprovals": [AgentApproval]
+  "pendingApprovals": [AgentApproval],
+  "calendar": { "shared": false }
 }
 ```
 
 Task entries include hierarchy fields and `lastRemindedAt`. `stale` means an
 open task whose `updatedAt` is at least 14 days old.
+
+When the owner has connected Google Calendar and explicitly enabled “Share
+today’s schedule with Gordon,” `calendar` becomes `{shared:true,
+available:true,date,timeZone,events}`. Each event contains only `title`, `start`,
+`end`, and `allDay`. No event IDs, links, descriptions, locations, attendees,
+conference details, or Google credentials enter the agent-safe response. If the
+connection is unavailable, Gordon receives `{shared:true,available:false}`.
 
 ### `GET /agent/context/dashboard`
 
@@ -96,7 +104,8 @@ then priority, then recency. Max 50. Results include `source`, `subtaskCount`, a
 
 ### Agent-safe entity detail
 
-- `GET /agent/tasks/:id` — task hierarchy, notes, attachments, and `lastRemindedAt`
+- `GET /agent/tasks/:id` — task hierarchy, notes, attachments, structured
+  results, latest-result review state, and `lastRemindedAt`
 - `GET /agent/projects/:id` — project, notes, and attachments
 - `GET /agent/ideas/:id` — idea, notes, and attachments
 
@@ -148,20 +157,34 @@ payload duplicate titles return `DUPLICATE_TASK` / `VALIDATION_ERROR`.
 - `reason` is **required**.
 - Side effects: an `agent_update` note is added to the task, a `status_change` action is logged.
 - A main task cannot be marked `done` until all non-archived subtasks are done.
-- Verified self-completion requires `completedByAgent: true` and a non-empty
-  `evidence` string; the evidence is stored as a progress note.
+- Verified self-completion requires `completedByAgent: true` and a structured
+  `result` with a non-empty `summary`. The task status, result, progress note,
+  and audit action are written atomically.
+- `result.details`, `result.links`, `result.nextSteps`, and
+  `result.verification` are optional, but include every useful deliverable and
+  source the owner needs to consume the answer without reconstructing your work.
 - Completion not performed by the agent requires an approved `mark_complete`
   approval and its `approvalId`. Archiving similarly requires an approved
   `archive` approval ID.
+- Retrying completion after the task is already done returns
+  `409 TASK_ALREADY_DONE` with existing results instead of creating a duplicate.
 
 Verified self-completion example:
 
 ```json
 {
   "status": "done",
-  "reason": "Implemented and verified the requested change",
+  "reason": "Researched and selected the strongest source",
   "completedByAgent": true,
-  "evidence": "Tests pass and the expected API response was observed"
+  "result": {
+    "summary": "Selected the primary-source protocol security article because it best matches the site's technical focus.",
+    "details": "The source provides a concrete threat model and enough original material for a distinct editorial angle.",
+    "links": [
+      { "label": "Selected article", "url": "https://example.com/protocol-security" }
+    ],
+    "nextSteps": ["Draft an original outline", "Confirm the publication angle"],
+    "verification": "Opened the source and confirmed its author and publication date"
+  }
 }
 ```
 
@@ -292,7 +315,7 @@ approval gates. The Gordon token is intentionally rejected on the full-token
 2. POST /agent/tasks/:id/update-status       {status:"in_progress", reason:"…"}
 3. …do the actual work…
 4. POST /agent/tasks/:id/add-note            {body:"What I did", type:"progress"}
-5a. If Gordon completed it: POST status with completedByAgent:true + evidence
+5a. If Gordon completed it: POST status with completedByAgent:true + structured result
 5b. Otherwise: POST /agent/approvals {actionType:"mark_complete", payload:{status:"done"}, reason:"…"}
 6. On approval: POST status with approvalId
 ```

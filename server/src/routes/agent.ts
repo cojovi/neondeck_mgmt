@@ -8,7 +8,7 @@
  *  - adds notes instead of overwriting user content
  */
 import { Router } from "express";
-import { db } from "../db.js";
+import { db, getSettings } from "../db.js";
 import {
   ok, fail, now, parseRows, requireString, oneOf,
   ValidationError, TASK_STATUSES, ACTION_TYPES,
@@ -27,6 +27,11 @@ import {
   createApprovalRequest, getApproval, getPendingApprovals,
 } from "./misc.js";
 import { createNotification } from "../notifications.js";
+import { getGoogleCalendarToday } from "../google-calendar.js";
+import {
+  createTaskResult, parseTaskResultInput, taskResultsFor,
+  type TaskResultInput,
+} from "../task-results.js";
 
 export const agentRouter = Router();
 
@@ -46,8 +51,21 @@ function taskContextSql(where: string) {
     (SELECT CASE WHEN COUNT(*) = 0 THEN NULL WHEN MIN(c.source) = MAX(c.source) THEN MIN(c.source) ELSE 'mixed' END
        FROM tasks c WHERE c.parentTaskId = t.id AND c.status != 'archived') AS subtaskPlanSource,
     (SELECT MAX(a.createdAt) FROM agent_actions a
-       WHERE a.actionType = 'reminder' AND a.targetType = 'task' AND a.targetId = t.id) AS lastRemindedAt
-    FROM tasks t LEFT JOIN tasks p ON p.id = t.parentTaskId WHERE ${where}`;
+       WHERE a.actionType = 'reminder' AND a.targetType = 'task' AND a.targetId = t.id) AS lastRemindedAt,
+    tr.id AS latestResultId,
+    tr.agentName AS latestResultAgentName,
+    tr.summary AS latestResultSummary,
+    tr.createdAt AS latestResultCreatedAt,
+    tr.reviewedAt AS latestResultReviewedAt,
+    CASE WHEN tr.id IS NOT NULL AND tr.reviewedAt IS NULL THEN 1 ELSE 0 END AS resultPendingReview
+    FROM tasks t
+    LEFT JOIN tasks p ON p.id = t.parentTaskId
+    LEFT JOIN task_results tr ON tr.id = (
+      SELECT result.id FROM task_results result
+      WHERE result.taskId = t.id
+      ORDER BY result.createdAt DESC LIMIT 1
+    )
+    WHERE ${where}`;
 }
 
 function approvedFor(id: unknown, actions: string[], targetType: string, targetId: string) {
@@ -63,13 +81,30 @@ function conflict(res: any, code: string, message: string, data: unknown) {
 
 /* ---------- read context ---------- */
 
-agentRouter.get("/context/today", (req, res) => {
+agentRouter.get("/context/today", async (req, res) => {
   const all = (where: string, order = "t.updatedAt DESC", ...params: any[]) => parseRows(
     db.prepare(`${taskContextSql(where)} ORDER BY ${order}`).all(...params)
   );
   const nowIso = now();
   const endOfToday = new Date();
   endOfToday.setHours(23, 59, 59, 999);
+
+  const settings = getSettings();
+  let calendar: Record<string, unknown> = { shared: false };
+  if (settings.shareTodayScheduleWithGordon === "true") {
+    try {
+      const schedule = await getGoogleCalendarToday();
+      calendar = {
+        shared: true,
+        available: true,
+        date: schedule.date,
+        timeZone: schedule.timeZone,
+        events: schedule.events.map(({ title, start, end, allDay }) => ({ title, start, end, allDay })),
+      };
+    } catch {
+      calendar = { shared: true, available: false };
+    }
+  }
 
   const data = {
     generatedAt: nowIso,
@@ -93,6 +128,7 @@ agentRouter.get("/context/today", (req, res) => {
     activeProjects: parseRows(db.prepare("SELECT * FROM projects WHERE status = 'active'").all()),
     recentNotes: parseRows(db.prepare("SELECT * FROM notes ORDER BY createdAt DESC LIMIT 10").all()),
     pendingApprovals: getPendingApprovals(),
+    calendar,
   };
   ok(res, data);
 });
@@ -139,6 +175,7 @@ agentRouter.get("/tasks/:id", (req, res) => {
     lastRemindedAt: reminder?.lastRemindedAt ?? null,
     notes: notesFor("task", req.params.id),
     attachments: attachmentsFor("task", req.params.id),
+    results: taskResultsFor(req.params.id),
   });
 });
 
@@ -292,13 +329,28 @@ agentRouter.post("/tasks/:id/update-status", (req, res) => {
     if (!reason)
       return fail(res, 400, "VALIDATION_ERROR", "Agents must provide a 'reason' when changing status");
 
+    let completionResult: TaskResultInput | undefined;
     if (status === "done") {
-      const selfCompleted = req.body?.completedByAgent === true && !!requireString(req.body || {}, "evidence");
+      if (task.status === "done") {
+        return conflict(
+          res,
+          "TASK_ALREADY_DONE",
+          "This task is already done. Fetch its details before retrying completion.",
+          { task: taskWithHierarchy(req.params.id), results: taskResultsFor(req.params.id) }
+        );
+      }
+      if (req.body?.completedByAgent === true) {
+        completionResult = parseTaskResultInput(req.body?.result);
+        if (!completionResult.verification) {
+          completionResult.verification = requireString(req.body || {}, "evidence") || undefined;
+        }
+      }
+      const selfCompleted = req.body?.completedByAgent === true && !!completionResult;
       const approved = approvedFor(req.body?.approvalId, ["mark_complete", "mark_done"], "task", req.params.id);
       if (!selfCompleted && !approved) {
         return fail(
           res, 403, "APPROVAL_REQUIRED",
-          "Completion requires completedByAgent=true with evidence, or an approved mark_complete approvalId."
+          "Completion requires completedByAgent=true with a structured result, or an approved mark_complete approvalId."
         );
       }
     }
@@ -306,25 +358,51 @@ agentRouter.post("/tasks/:id/update-status", (req, res) => {
       return fail(res, 403, "APPROVAL_REQUIRED", "Archiving requires an approved archive approvalId.");
     }
 
-    const updated = patchTask(req.params.id, { status });
-    createNote({
-      parentType: "task", parentId: req.params.id,
-      body: `Status changed ${task.status} → ${status}. Reason: ${reason}`,
-      type: "agent_update", createdBy: "agent",
-    });
-    if (status === "done" && req.body?.completedByAgent === true) {
-      const evidence = requireString(req.body || {}, "evidence") || "Verified by Gordon";
+    const completedBy = agentName(req);
+    const mutation = db.transaction(() => {
+      patchTask(req.params.id, {
+        status,
+        completionMode: status === "done"
+          ? completionResult ? "agent_result" : "agent_approved"
+          : undefined,
+      });
       createNote({
         parentType: "task", parentId: req.params.id,
-        body: `Completion evidence: ${evidence}`,
-        type: "progress", createdBy: "agent",
+        body: `Status changed ${task.status} → ${status}. Reason: ${reason}`,
+        type: "agent_update", createdBy: "agent",
       });
+      let result;
+      if (status === "done" && completionResult) {
+        result = createTaskResult({
+          taskId: req.params.id,
+          agentName: completedBy,
+          result: completionResult,
+        });
+        createNote({
+          parentType: "task", parentId: req.params.id,
+          body: `Result delivered: ${completionResult.summary}`,
+          type: "progress", createdBy: "agent",
+        });
+      }
+      const action = logAgentAction({
+        agentName: completedBy,
+        actionType: "status_change",
+        targetType: "task",
+        targetId: req.params.id,
+        summary: `Task '${task.title}': ${task.status} → ${status}`,
+        details: reason,
+      });
+      return { result, action };
+    })();
+    const updated = taskWithHierarchy(req.params.id);
+
+    if (mutation.result) {
       createNotification({
         type: "agent_task_completed", severity: "success",
-        title: `Gordon completed: ${task.title}`,
-        body: evidence,
-        targetType: "task", targetId: req.params.id, actor: "Gordon",
-        dedupeKey: `agent_task_completed:${req.params.id}:${updated.completedAt || updated.updatedAt}`,
+        title: `Result ready: ${task.title}`,
+        body: mutation.result.summary,
+        targetType: "task", targetId: req.params.id, actor: completedBy,
+        dedupeKey: `agent_task_completed:${req.params.id}:${mutation.result.id}`,
       });
     }
     if (status === "blocked") {
@@ -336,16 +414,8 @@ agentRouter.post("/tasks/:id/update-status", (req, res) => {
         dedupeKey: `agent_task_blocked:${req.params.id}:${updated.updatedAt}`,
       });
     }
-    const action = logAgentAction({
-      agentName: agentName(req),
-      actionType: "status_change",
-      targetType: "task",
-      targetId: req.params.id,
-      summary: `Task '${task.title}': ${task.status} → ${status}`,
-      details: reason,
-    });
     broadcast("data-changed", { entity: "task", id: req.params.id, op: "status", by: "agent" });
-    ok(res, { task: updated, action });
+    ok(res, { task: updated, result: mutation.result ?? null, action: mutation.action });
   } catch (e) {
     if (e instanceof ValidationError) return fail(res, 400, "VALIDATION_ERROR", e.message);
     throw e;

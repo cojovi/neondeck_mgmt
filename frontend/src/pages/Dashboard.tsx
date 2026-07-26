@@ -2,13 +2,13 @@ import { createContext, useContext, useEffect, useRef, useState, useCallback } f
 import { Link } from "react-router-dom";
 import {
   Bot, Zap, Activity, AlertTriangle, CheckCircle2, CalendarClock, Hourglass,
-  ListTodo, Lightbulb, FolderKanban, Sparkles, ArrowRight,
+  ListTodo, Lightbulb, FolderKanban, ArrowRight, CalendarDays, ExternalLink,
   Code2, Briefcase, Home, Box, FolderClock, Flame, CornerDownRight, ListTree,
 } from "lucide-react";
 import { api, connectSSE } from "../lib/api";
 import type {
   DashboardState, Task, Project, Idea, Note, AgentAction,
-  AISummary, Settings, UpcomingDeadline, TickerItem,
+  GoogleCalendarIntegrationStatus, GoogleCalendarToday, Settings, UpcomingDeadline, TickerItem,
 } from "../lib/types";
 import { relativeTime } from "../lib/utils";
 import { entityPath } from "../lib/entityLinks";
@@ -439,42 +439,46 @@ function ActivityRow({ n }: { n: Note }) {
   );
 }
 
-function AIInsight({ summaries }: { summaries: AISummary[] }) {
-  const [idx, setIdx] = useState(0);
-  if (!summaries.length) {
-    return (
-      <div className="card flex-shrink-0 p-4">
-        <div className="flex items-center gap-2 mb-2">
-          <span className="w-2 h-2 rounded-full bg-pink animate-pulse-slow" style={{ boxShadow: `0 0 8px ${C.pink}` }} />
-          <span className="font-mono text-[13px] tracking-[2.5px] uppercase text-dim">AI Insight</span>
-        </div>
-        <p className="dashboard-item-title text-faint leading-relaxed">
-          Configure an AI provider in Settings, then generate summaries from the Agent Center.
-        </p>
-        <Link to="/app/settings" className="font-mono text-[12px] text-purple hover:text-pink mt-2 inline-flex items-center gap-1">
-          → Settings
-        </Link>
-      </div>
-    );
-  }
-  const s = summaries[Math.min(idx, summaries.length - 1)];
+function calendarTime(event: GoogleCalendarToday["events"][number], timeZone: string) {
+  if (event.allDay) return "ALL DAY";
+  return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", timeZone }).format(new Date(event.start));
+}
+
+function TodayCalendar({ status, today }: { status: GoogleCalendarIntegrationStatus | null; today: GoogleCalendarToday | null }) {
+  const visible = today?.events.slice(0, 6) ?? [];
+  const dateLabel = today ? new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", timeZone: today.timeZone }).format(new Date(`${today.date}T12:00:00`)) : "TODAY";
   return (
     <div className="card flex-shrink-0 p-4">
-      <div className="flex items-center gap-2 mb-2.5">
-        <Sparkles size={14} className="text-pink" />
-        <span className="font-mono text-[13px] tracking-[2.5px] uppercase text-dim">AI Insight</span>
+      <div className="flex items-center justify-between gap-3 mb-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <CalendarDays size={14} className="text-lime flex-shrink-0" />
+          <span className="font-mono text-[13px] tracking-[2.5px] uppercase text-dim truncate">Today’s Calendar</span>
+        </div>
+        <span className="font-mono text-[11px] text-faint flex-shrink-0">{dateLabel}</span>
       </div>
-      <div className="flex flex-wrap gap-1.5 mb-2.5">
-        {summaries.map((sum, i) => (
-          <button key={sum.id} onClick={() => setIdx(i)}
-            className={`font-mono text-[10px] px-2 py-1 rounded border transition-colors ${
-              i === idx ? "border-pink/60 text-pink bg-pink/10" : "border-line text-faint hover:text-dim"}`}>
-            {sum.type.replace(/_/g, " ")}
-          </button>
-        ))}
-      </div>
-      <p className="dashboard-item-title text-dim leading-relaxed line-clamp-5">{s.content}</p>
-      <div className="font-mono dashboard-meta text-faint mt-2">{s.provider} · {relativeTime(s.generatedAt)}</div>
+      {!status ? <p className="dashboard-meta text-faint py-2">Checking calendar connection…</p> : !status.configured ? (
+        <div className="py-1"><p className="dashboard-item-title text-faint">Calendar setup is incomplete.</p><Link to="/app/settings" className="font-mono text-[12px] text-lime hover:text-white mt-2 inline-flex">→ Open Settings</Link></div>
+      ) : !status.connected || status.needsReauth ? (
+        <div className="py-1"><p className="dashboard-item-title text-faint">{status.needsReauth ? "Reconnect Google Calendar to restore today’s schedule." : "Connect Google Calendar to see today at a glance."}</p><Link to="/app/settings" className="font-mono text-[12px] text-lime hover:text-white mt-2 inline-flex">→ {status.needsReauth ? "Reconnect" : "Connect Calendar"}</Link></div>
+      ) : !today ? (
+        <p className="dashboard-meta text-amber py-2">Today’s events could not be loaded.</p>
+      ) : visible.length === 0 ? (
+        <p className="dashboard-item-title text-faint py-2">No events today. Your schedule is clear.</p>
+      ) : (
+        <div className="space-y-0.5">
+          {visible.map((event) => {
+            const now = Date.now();
+            const start = event.allDay ? now : new Date(event.start).getTime();
+            const end = event.allDay ? now + 1 : new Date(event.end).getTime();
+            const current = event.allDay || (start <= now && now < end);
+            const completed = !event.allDay && end <= now;
+            const row = <><span className="font-mono text-[11px] text-faint w-[58px] flex-shrink-0">{calendarTime(event, today.timeZone)}</span><span className={`dashboard-item-title truncate flex-1 ${completed ? "text-faint line-through" : current ? "text-lime" : "text-dim"}`} title={event.title}>{event.title}</span>{event.htmlLink ? <ExternalLink size={11} className="text-faint flex-shrink-0" /> : null}</>;
+            return event.htmlLink ? <a key={event.id} href={event.htmlLink} target="_blank" rel="noreferrer" className={`flex min-h-9 items-center gap-2 rounded-lg px-1.5 -mx-1.5 hover:bg-white/[0.04] focus:outline-none focus:ring-2 focus:ring-lime/30 ${current ? "bg-lime/[0.04]" : ""}`}>{row}</a> : <div key={event.id} className={`flex min-h-9 items-center gap-2 px-1.5 -mx-1.5 ${current ? "bg-lime/[0.04] rounded-lg" : ""}`}>{row}</div>;
+          })}
+          {(today.events.length > visible.length) && <div className="font-mono text-[11px] text-faint pt-1">+{today.events.length - visible.length} more today</div>}
+        </div>
+      )}
+      {status?.connected ? <a href="https://calendar.google.com/calendar/u/0/r/day" target="_blank" rel="noreferrer" className="font-mono text-[11px] text-lime hover:text-white mt-2 inline-flex items-center gap-1">Open Calendar <ExternalLink size={10} /></a> : null}
     </div>
   );
 }
@@ -483,8 +487,9 @@ function AIInsight({ summaries }: { summaries: AISummary[] }) {
 
 export function Dashboard() {
   const [data, setData] = useState<DashboardState | null>(null);
-  const [summaries, setSummaries] = useState<AISummary[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [calendarStatus, setCalendarStatus] = useState<GoogleCalendarIntegrationStatus | null>(null);
+  const [calendarToday, setCalendarToday] = useState<GoogleCalendarToday | null>(null);
   const [pendingApprovals, setPendingApprovals] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
@@ -496,14 +501,16 @@ export function Dashboard() {
     try {
       // Dashboard state is the critical payload; the rest are best-effort so a
       // single failing endpoint can never pin the whole board on "loading…".
-      const [dash, sums, pendingList] = await Promise.all([
+      const [dash, pendingList, calStatus, calToday] = await Promise.all([
         api.get<DashboardState>("/dashboard/state"),
-        api.get<AISummary[]>("/ai/summaries").catch(() => [] as AISummary[]),
         api.get<unknown[]>("/approvals/pending").catch(() => [] as unknown[]),
+        api.get<GoogleCalendarIntegrationStatus>("/integrations/google-calendar/status").catch(() => null),
+        api.get<GoogleCalendarToday>("/integrations/google-calendar/today").catch(() => null),
       ]);
       setData(dash);
-      setSummaries(Array.isArray(sums) ? sums : []);
       setPendingApprovals(Array.isArray(pendingList) ? pendingList.length : 0);
+      setCalendarStatus(calStatus);
+      setCalendarToday(calToday);
       setLastRefresh(new Date());
     } catch (err) {
       console.error("[dashboard] load failed:", err);
@@ -641,7 +648,7 @@ export function Dashboard() {
           </div>
         </div>
 
-        {/* RIGHT: agent + deadlines + ideas + AI */}
+        {/* RIGHT: agent + deadlines + ideas + today's calendar */}
         <div className="flex flex-col gap-3 min-h-0">
           <AgentPanel state={agentState} actions={agentActions} pending={pendingApprovals} />
           <Panel title="Upcoming Deadlines" accent={C.amber} className="flex-1">
@@ -652,7 +659,7 @@ export function Dashboard() {
             {(data?.ideas ?? []).slice(0, 8).map((i) => <IdeaRow key={i.id} i={i} />)}
             {data && data.ideas.length === 0 && <Empty label="IDEA VAULT EMPTY" />}
           </Panel>
-          <AIInsight summaries={summaries} />
+          <TodayCalendar status={calendarStatus} today={calendarToday} />
         </div>
       </main>
 

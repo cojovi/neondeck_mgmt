@@ -214,9 +214,15 @@ curl -s -X POST $BASE/agent/tasks/$TASK/add-note -H "$AUTH" -H "$CT" -H "$AG" \
 ```bash
 curl -s -X POST $BASE/agent/tasks/$TASK/update-status -H "$AUTH" -H "$CT" -H "$AG" -d '{
   "status":"done",
-  "reason":"Implemented and verified the requested result",
+  "reason":"Found and reviewed the strongest source",
   "completedByAgent":true,
-  "evidence":"Automated tests pass and the expected behavior was observed"
+  "result":{
+    "summary":"Selected the primary-source protocol security article for the blog.",
+    "details":"It fits the site's focus and supports a distinct technical angle.",
+    "links":[{"label":"Selected article","url":"https://example.com/protocol-security"}],
+    "nextSteps":["Draft an original outline"],
+    "verification":"Confirmed the source, author, and publication date"
+  }
 }'
 ```
 

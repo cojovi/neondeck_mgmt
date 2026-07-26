@@ -61,9 +61,23 @@ When you're done iterating, rebuild: `npm run build:frontend`. The server will p
 | `OPENCLAW_GATEWAY_CHAT_ENABLED` | `false` | Enables the private server-side Gordon chat proxy |
 | `OPENCLAW_GATEWAY_BASE_URL` | empty | Tailnet-only OpenClaw Gateway base URL, without credentials |
 | `OPENCLAW_GATEWAY_TOKEN` | empty | Full owner/operator Gateway bearer token; server-only |
+| `GOOGLE_CALENDAR_ENABLED` | `false` | Enables the optional server-side Google Calendar connection |
+| `GOOGLE_OAUTH_CLIENT_ID` | empty | Google OAuth web-application client ID; Key of Solomon server only |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | empty | Google OAuth client secret; Key of Solomon server only |
+| `GOOGLE_OAUTH_REDIRECT_URI` | `http://localhost:8787/oauth/google-calendar/callback/` | Exact registered Key of Solomon OAuth callback; scheme, host, port, path, and trailing slash must match Google Cloud |
+| `GOOGLE_CALENDAR_TIME_ZONE` | `America/Chicago` | IANA time zone used to calculate the current-day window |
+| `GOOGLE_CALENDAR_TOKEN_ENCRYPTION_KEY` | empty | Local secret used to derive the AES-256-GCM key for persisted Google credentials |
 | `DATABASE_PATH` | `./data/neondeck.db` | SQLite file location (auto-created, WAL mode) |
 
 AI provider credentials are stored in the **database settings**, not `.env` — configure them in Settings (`/app/settings`) after starting the server.
+
+The `GOOGLE_*` values belong in Key of Solomon's ignored `.env` on the MacBook
+running this server. Do not add them to Gordon's Mac Mini or `.openclaw`
+workspace. Restart Key of Solomon after changing them, then use Settings →
+Google Calendar → Connect Google Calendar. The separate
+`shareTodayScheduleWithGordon` database setting is disabled by default and opts
+into normalized title/time context only. See
+[GOOGLE_CAL_INTEGRATION.md](./GOOGLE_CAL_INTEGRATION.md).
 
 ## Gordon on another Tailscale device
 

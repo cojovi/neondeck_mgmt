@@ -36,6 +36,7 @@ process.env.OPENCLAW_SOLOMON_WEBHOOK_URL = `http://127.0.0.1:${address.port}/sol
 const { db } = await import("../src/db.js");
 const { authMiddleware } = await import("../src/helpers.js");
 const { agentRouter } = await import("../src/routes/agent.js");
+const { tasksRouter } = await import("../src/routes/tasks.js");
 const { agentActionsRouter, settingsRouter } = await import("../src/routes/misc.js");
 const { publishDomainEvent } = await import("../src/events.js");
 const {
@@ -48,6 +49,7 @@ const api = express.Router();
 api.use(authMiddleware);
 api.use("/agent/actions", agentActionsRouter);
 api.use("/agent", agentRouter);
+api.use("/tasks", tasksRouter);
 api.use("/settings", settingsRouter);
 app.use("/api/v1", api);
 const apiServer = app.listen(0, "127.0.0.1");
@@ -101,7 +103,7 @@ test("Gordon token is scoped and binds agent identity", async () => {
   assert.equal(fullAccess.status, 200);
 });
 
-test("verified completion requires evidence or approval", async () => {
+test("agent completion requires a durable result and supports owner review", async () => {
   const createResponse = await apiFetch("/agent/tasks/create", "gordon-test-token", {
     method: "POST",
     body: JSON.stringify({ title: "Verify Gordon completion", agentCandidate: true, reason: "Integration test" }),
@@ -135,7 +137,7 @@ test("verified completion requires evidence or approval", async () => {
   });
   assert.equal(denied.status, 403);
 
-  const completed = await apiFetch(`/agent/tasks/${taskId}/update-status`, "gordon-test-token", {
+  const missingResult = await apiFetch(`/agent/tasks/${taskId}/update-status`, "gordon-test-token", {
     method: "POST",
     body: JSON.stringify({
       status: "done",
@@ -144,7 +146,28 @@ test("verified completion requires evidence or approval", async () => {
       evidence: "Observed the expected test result",
     }),
   });
+  assert.equal(missingResult.status, 400);
+
+  const completed = await apiFetch(`/agent/tasks/${taskId}/update-status`, "gordon-test-token", {
+    method: "POST",
+    body: JSON.stringify({
+      status: "done",
+      reason: "Work executed and checked",
+      completedByAgent: true,
+      result: {
+        summary: "Selected the authoritative launch article and prepared the editorial angle.",
+        details: "The source is current, directly relevant, and contains enough primary material for an original post.",
+        links: [{ label: "Launch article", url: "https://example.com/launch" }],
+        nextSteps: ["Draft the post from the selected angle"],
+        verification: "Opened the source and confirmed its publication details",
+      },
+    }),
+  });
   assert.equal(completed.status, 200);
+  const completedBody = await completed.json() as any;
+  assert.equal(completedBody.data.result.summary, "Selected the authoritative launch article and prepared the editorial angle.");
+  assert.equal(completedBody.data.task.resultPendingReview, true);
+  assert.equal(completedBody.data.task.completionMode, "agent_result");
 
   const reminder = await apiFetch("/agent/actions/log", "gordon-test-token", {
     method: "POST",
@@ -159,11 +182,36 @@ test("verified completion requires evidence or approval", async () => {
   const detailBody = await detail.json() as any;
   assert.equal(detailBody.data.status, "done");
   assert.ok(detailBody.data.lastRemindedAt);
-  assert.ok(detailBody.data.notes.some((note: any) => note.body.includes("Completion evidence")));
+  assert.equal(detailBody.data.results[0].links[0].url, "https://example.com/launch");
+  assert.ok(detailBody.data.notes.some((note: any) => note.body.includes("Result delivered")));
   const completionNotification = db.prepare(
     "SELECT * FROM notifications WHERE type = 'agent_task_completed' AND targetId = ?"
   ).get(taskId) as any;
   assert.equal(completionNotification.actor, "Gordon");
+  assert.equal(completionNotification.body, "Selected the authoritative launch article and prepared the editorial angle.");
+
+  const reviewed = await apiFetch(
+    `/tasks/${taskId}/results/${completedBody.data.result.id}/review`,
+    "full-test-token",
+    { method: "POST", body: "{}" },
+  );
+  assert.equal(reviewed.status, 200);
+  const reviewedBody = await reviewed.json() as any;
+  assert.ok(reviewedBody.data.reviewedAt);
+  const readNotification = db.prepare("SELECT readAt FROM notifications WHERE id = ?").get(completionNotification.id) as any;
+  assert.ok(readNotification.readAt);
+
+  const duplicateCompletion = await apiFetch(`/agent/tasks/${taskId}/update-status`, "gordon-test-token", {
+    method: "POST",
+    body: JSON.stringify({
+      status: "done",
+      reason: "Retry after a lost response",
+      completedByAgent: true,
+      result: { summary: "Duplicate result" },
+    }),
+  });
+  assert.equal(duplicateCompletion.status, 409);
+  assert.equal((db.prepare("SELECT COUNT(*) count FROM task_results WHERE taskId = ?").get(taskId) as any).count, 1);
 });
 
 test("domain events deliver redacted metadata and skip Gordon-originated loops", async () => {

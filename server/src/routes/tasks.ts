@@ -2,10 +2,11 @@ import { Router } from "express";
 import { db } from "../db.js";
 import {
   ok, fail, makeId, now, parseRow, parseRows, requireString, oneOf, tagsOf,
-  ValidationError, TASK_STATUSES, TASK_SOURCES, PRIORITIES, NOTE_TYPES,
+  ValidationError, TASK_STATUSES, TASK_SOURCES, TASK_COMPLETION_MODES, PRIORITIES, NOTE_TYPES,
 } from "../helpers.js";
 import { archiveEntity, attachmentsFor, createAttachment, createNote, getEntity, notesFor } from "../store.js";
 import { broadcast } from "../events.js";
+import { markTaskResultReviewed, taskResultsFor } from "../task-results.js";
 
 export const tasksRouter = Router();
 
@@ -14,9 +15,20 @@ const TASK_SELECT = `
     (SELECT COUNT(*) FROM tasks c WHERE c.parentTaskId = t.id AND c.status != 'archived') AS subtaskCount,
     (SELECT COUNT(*) FROM tasks c WHERE c.parentTaskId = t.id AND c.status = 'done') AS completedSubtaskCount,
     (SELECT CASE WHEN COUNT(*) = 0 THEN NULL WHEN MIN(c.source) = MAX(c.source) THEN MIN(c.source) ELSE 'mixed' END
-       FROM tasks c WHERE c.parentTaskId = t.id AND c.status != 'archived') AS subtaskPlanSource
+       FROM tasks c WHERE c.parentTaskId = t.id AND c.status != 'archived') AS subtaskPlanSource,
+    tr.id AS latestResultId,
+    tr.agentName AS latestResultAgentName,
+    tr.summary AS latestResultSummary,
+    tr.createdAt AS latestResultCreatedAt,
+    tr.reviewedAt AS latestResultReviewedAt,
+    CASE WHEN tr.id IS NOT NULL AND tr.reviewedAt IS NULL THEN 1 ELSE 0 END AS resultPendingReview
   FROM tasks t
   LEFT JOIN tasks p ON p.id = t.parentTaskId
+  LEFT JOIN task_results tr ON tr.id = (
+    SELECT result.id FROM task_results result
+    WHERE result.taskId = t.id
+    ORDER BY result.createdAt DESC LIMIT 1
+  )
 `;
 
 export function taskWithHierarchy(id: string) {
@@ -115,6 +127,7 @@ tasksRouter.get("/:id", (req, res) => {
     ).all(task.id)),
     notes: notesFor("task", task.id),
     attachments: attachmentsFor("task", task.id),
+    results: taskResultsFor(task.id),
   });
 });
 
@@ -137,6 +150,7 @@ export function insertTask(b: Record<string, any>): any {
     area: b.area ?? null,
     parentTaskId,
     source: oneOf(b.source, TASK_SOURCES) ?? "user",
+    completionMode: status === "done" ? oneOf(b.completionMode, TASK_COMPLETION_MODES) ?? "user" : null,
     status,
     priority: oneOf(b.priority, PRIORITIES) ?? null,
     dueDate: b.dueDate ?? null,
@@ -148,8 +162,8 @@ export function insertTask(b: Record<string, any>): any {
     archivedAt: status === "archived" ? t : null,
   };
   db.prepare(
-    `INSERT INTO tasks (id, title, description, area, parentTaskId, source, status, priority, dueDate, tags, agentCandidate, createdAt, updatedAt, completedAt, archivedAt)
-     VALUES (@id, @title, @description, @area, @parentTaskId, @source, @status, @priority, @dueDate, @tags, @agentCandidate, @createdAt, @updatedAt, @completedAt, @archivedAt)`
+    `INSERT INTO tasks (id, title, description, area, parentTaskId, source, completionMode, status, priority, dueDate, tags, agentCandidate, createdAt, updatedAt, completedAt, archivedAt)
+     VALUES (@id, @title, @description, @area, @parentTaskId, @source, @completionMode, @status, @priority, @dueDate, @tags, @agentCandidate, @createdAt, @updatedAt, @completedAt, @archivedAt)`
   ).run(task);
   return taskWithHierarchy(task.id);
 }
@@ -178,7 +192,12 @@ export function patchTask(id: string, b: Record<string, any>): any {
   if (b.parentTaskId !== undefined) updates.parentTaskId = normalizeParentTaskId(b.parentTaskId, id);
   if (b.status !== undefined) {
     updates.status = oneOf(b.status, TASK_STATUSES);
-    if (updates.status === "done") updates.completedAt = now();
+    if (updates.status === "done") {
+      updates.completedAt = now();
+      updates.completionMode = oneOf(b.completionMode, TASK_COMPLETION_MODES) ?? "user";
+    } else if (updates.status !== "archived") {
+      updates.completionMode = null;
+    }
     if (updates.status === "archived") updates.archivedAt = now();
     if (updates.status !== "archived") updates.archivedAt = null;
   }
@@ -230,6 +249,18 @@ tasksRouter.post("/:id/complete", (req, res) => {
     if (e instanceof ValidationError) return fail(res, 400, "VALIDATION_ERROR", e.message);
     throw e;
   }
+});
+
+tasksRouter.post("/:id/results/:resultId/review", (req, res) => {
+  if (!getEntity("task", req.params.id)) return fail(res, 404, "NOT_FOUND", "Task not found");
+  const result = markTaskResultReviewed(req.params.id, req.params.resultId);
+  if (!result) return fail(res, 404, "NOT_FOUND", "Task result not found");
+  db.prepare(
+    `UPDATE notifications SET readAt = COALESCE(readAt, ?)
+     WHERE dedupeKey = ?`
+  ).run(now(), `agent_task_completed:${req.params.id}:${req.params.resultId}`);
+  broadcast("data-changed", { entity: "task_result", id: result.id, op: "review" });
+  ok(res, result);
 });
 
 tasksRouter.get("/:id/notes", (req, res) => {

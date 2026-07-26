@@ -42,6 +42,7 @@ test("adds parentTaskId to an existing database", () => {
   const columns = db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[];
   assert.equal(columns.some((column) => column.name === "parentTaskId"), true);
   assert.equal(columns.some((column) => column.name === "source"), true);
+  assert.equal(columns.some((column) => column.name === "completionMode"), true);
 });
 
 test("creates one-level subtasks and derives progress", () => {

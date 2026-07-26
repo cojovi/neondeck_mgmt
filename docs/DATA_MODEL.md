@@ -33,6 +33,7 @@ Task {
   parentTaskId?: string       // null/absent = main task; task ID = subtask of that task
   source: "user" | "agent" | "fast_capture" | "embedded_ai"
         | "webhook" | "idea_conversion" | "seed"
+  completionMode?: "user" | "agent_result" | "agent_approved"
   status: "todo" | "in_progress" | "waiting" | "blocked" | "done" | "archived"
   priority?: "low" | "medium" | "high" | "urgent"
   dueDate?: string
@@ -50,11 +51,42 @@ subtask cannot have children of its own. API responses also derive
 `parentTaskTitle`, `subtaskCount`, `completedSubtaskCount`, and
 `subtaskPlanSource` for display; these are not stored columns.
 `subtaskPlanSource` is the common child source or `mixed`. `GET /tasks/:id` adds
-`parentTask` and `subtasks`.
+`parentTask`, `subtasks`, and `results`. Task list/detail responses also derive
+the latest result's ID, agent, summary, creation/review timestamps, and
+`resultPendingReview`.
+
+`completionMode` distinguishes ordinary owner completion, a verified agent
+result handoff, and an agent-applied owner approval. Reopening a task clears the
+mode. Legacy rows may have no mode; the UI treats completed legacy agent
+candidates without results as possible missing handoffs.
 
 Main tasks with open subtasks cannot be completed. Finish or archive every child
 first. A completed main task must be reopened before an active subtask can be added
 or reopened beneath it.
+
+## Task Result / Agent Handoff
+
+```ts
+TaskResult {
+  id: string                  // "result_…"
+  taskId: string
+  agentName: string
+  summary: string             // required user-facing answer/outcome
+  details?: string
+  links: { label?: string, url: string }[]
+  nextSteps: string[]
+  verification?: string
+  createdAt: string
+  reviewedAt?: string
+}
+```
+
+An agent that performs a task must submit a structured result in the same
+transaction that marks the task `done`. This keeps the answer, deliverables,
+sources, suggested follow-up, and verification separate from the general note
+timeline. Results are never deleted. `reviewedAt` records that the owner
+acknowledged the handoff; it is independent of task completion and notification
+read state.
 
 ## Idea
 
@@ -220,6 +252,20 @@ Only the most recent summary per type is returned by default from `GET /ai/summa
 | `aiBaseUrl` | `""` | Base URL for Ollama (default: `http://localhost:11434`) |
 | `captureAutoClassify` | `true` | `true` = use AI on `/capture` requests |
 | `captureAutoBreakdown` | `true` | `true` = embedded AI may create the initial subtask plan during Fast Capture |
+| `shareTodayScheduleWithGordon` | `false` | Opts into normalized current-day Calendar title/time context for Gordon |
+
+## Google Calendar connection
+
+`google_calendar_connection` stores one primary-calendar connection. OAuth
+credentials are serialized and encrypted with AES-256-GCM using a key derived
+from the server-only `GOOGLE_CALENDAR_TOKEN_ENCRYPTION_KEY`. The row also stores
+safe display metadata, connection/update timestamps, last successful sync, and
+a redacted operational error. It never stores event descriptions or a Calendar
+event cache in SQLite.
+
+`google_oauth_states` stores one-time CSRF state, an encrypted PKCE verifier,
+return path, creation timestamp, and ten-minute expiry. State is consumed before
+the code exchange and expired rows are pruned when a new connection starts.
 
 ## Webhook Outbox
 

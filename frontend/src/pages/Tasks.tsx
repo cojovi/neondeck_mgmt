@@ -2,7 +2,8 @@ import { useEffect, useState, useCallback, useMemo } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   Plus, Check, Archive, Bot, ChevronDown, ChevronRight,
-  CornerDownRight, ListTree, ArrowUpLeft,
+  CornerDownRight, ListTree, ArrowUpLeft, ClipboardCheck,
+  ExternalLink, Eye, AlertTriangle, RotateCcw, ArrowRight,
 } from "lucide-react";
 import { api } from "../lib/api";
 import type { Task, TaskDetailData } from "../lib/types";
@@ -21,6 +22,12 @@ const SOURCE_LABELS: Record<string, string> = {
   webhook: "Webhook",
   idea_conversion: "Idea",
 };
+
+function isAgentResultMissing(task: Task) {
+  return task.status === "done"
+    && !task.latestResultId
+    && (task.completionMode === "agent_result" || (!task.completionMode && task.agentCandidate));
+}
 
 function TaskForm({ task, defaultParentTaskId, onSave, onClose }: {
   task?: Task;
@@ -149,7 +156,7 @@ function TaskDetail({ id, onClose, onUpdate, onNavigate }: {
   const [linkUrl, setLinkUrl] = useState("");
   const [subtaskTitle, setSubtaskTitle] = useState("");
   const [addingSubtask, setAddingSubtask] = useState(false);
-  const { toast } = useToast();
+  const { toast, reloadNotifications } = useToast();
   const load = useCallback(async () => { setTask(await api.get(`/tasks/${id}`)); }, [id]);
   useEffect(() => { setTask(null); load(); }, [load]);
 
@@ -205,8 +212,18 @@ function TaskDetail({ id, onClose, onUpdate, onNavigate }: {
       onUpdate();
     } catch (e: any) { toast(e.message, true); }
   }
+  async function markResultReviewed(resultId: string) {
+    try {
+      await api.post(`/tasks/${id}/results/${resultId}/review`);
+      await Promise.all([load(), reloadNotifications()]);
+      onUpdate();
+      toast("Agent result marked reviewed");
+    } catch (e: any) { toast(e.message, true); }
+  }
 
   const incompleteSubtasks = task.subtasks.filter((subtask) => subtask.status !== "done").length;
+  const latestResult = task.results[0];
+  const agentResultMissing = isAgentResultMissing(task);
 
   return (
     <div className="space-y-5">
@@ -214,12 +231,12 @@ function TaskDetail({ id, onClose, onUpdate, onNavigate }: {
         <TaskForm task={task} onSave={() => { setEditing(false); load(); onUpdate(); }} onClose={() => setEditing(false)} />
       ) : (
         <>
-          <div className="flex items-start justify-between gap-4">
-            <div>
+          <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+            <div className="min-w-0">
               <h3 className="font-display font-bold text-xl text-white">{task.title}</h3>
               {task.description && <p className="text-dim text-sm mt-1">{task.description}</p>}
             </div>
-            <div className="flex gap-2 flex-shrink-0 flex-wrap">
+            <div className="flex gap-2 flex-shrink-0 flex-wrap sm:justify-end">
               {task.status !== "done" && (
                 <button
                   onClick={complete}
@@ -259,12 +276,99 @@ function TaskDetail({ id, onClose, onUpdate, onNavigate }: {
             ))}
           </div>
           {task.dueDate && (
-            <p className={`text-xs font-mono ${isOverdue(task.dueDate) ? "text-nred" : isDueSoon(task.dueDate) ? "text-amber" : "text-dim"}`}>
+            <p className={`text-xs font-mono ${task.status !== "done" && isOverdue(task.dueDate) ? "text-nred" : task.status !== "done" && isDueSoon(task.dueDate) ? "text-amber" : "text-dim"}`}>
               DUE: {new Date(task.dueDate).toLocaleDateString()}
-              {isOverdue(task.dueDate) && " ⚠ OVERDUE"}
+              {task.status !== "done" && isOverdue(task.dueDate) && " ⚠ OVERDUE"}
             </p>
           )}
         </>
+      )}
+      {latestResult && (
+        <section className={`border-y py-5 ${latestResult.reviewedAt ? "border-line" : "border-cyan/35 bg-cyan/[0.025] -mx-5 px-5"}`}>
+          <div className="flex items-start justify-between gap-4 mb-4">
+            <div className="flex items-center gap-2 min-w-0">
+              <ClipboardCheck size={17} className={latestResult.reviewedAt ? "text-dim" : "text-cyan"} />
+              <div>
+                <h4 className="font-display font-bold text-base text-white">Agent Result</h4>
+                <p className="font-mono text-[10px] text-faint">
+                  {latestResult.agentName} · {relativeTime(latestResult.createdAt)}
+                </p>
+              </div>
+            </div>
+            {latestResult.reviewedAt ? (
+              <span className="badge text-dim border-line"><Eye size={10} className="mr-1" />reviewed</span>
+            ) : (
+              <button onClick={() => markResultReviewed(latestResult.id)} className="btn-cyan text-xs flex-shrink-0">
+                <Eye size={13} />Mark reviewed
+              </button>
+            )}
+          </div>
+          <div className="space-y-4">
+            <div>
+              <p className="font-mono text-[10px] uppercase tracking-[2px] text-cyan mb-1.5">Answer / Outcome</p>
+              <p className="text-[#e6f2ff] text-[15px] leading-6 whitespace-pre-wrap">{latestResult.summary}</p>
+            </div>
+            {latestResult.details && (
+              <div>
+                <p className="font-mono text-[10px] uppercase tracking-[2px] text-dim mb-1.5">Details</p>
+                <p className="text-dim text-sm leading-6 whitespace-pre-wrap">{latestResult.details}</p>
+              </div>
+            )}
+            {latestResult.links.length > 0 && (
+              <div>
+                <p className="font-mono text-[10px] uppercase tracking-[2px] text-nblue mb-2">Sources / Deliverables</p>
+                <div className="space-y-1.5">
+                  {latestResult.links.map((link) => (
+                    <a
+                      key={link.url}
+                      href={link.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-2 text-sm text-nblue hover:text-white min-w-0"
+                    >
+                      <ExternalLink size={13} className="flex-shrink-0" />
+                      <span className="truncate">{link.label || link.url}</span>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+            {latestResult.nextSteps.length > 0 && (
+              <div>
+                <p className="font-mono text-[10px] uppercase tracking-[2px] text-purple mb-2">Suggested Next Steps</p>
+                <ul className="space-y-1.5">
+                  {latestResult.nextSteps.map((step) => (
+                    <li key={step} className="flex gap-2 text-sm text-dim">
+                      <ArrowRight size={13} className="text-purple flex-shrink-0 mt-1" />
+                      <span>{step}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {latestResult.verification && (
+              <p className="text-xs text-faint font-mono border-l-2 border-lime/40 pl-3">
+                Verified: {latestResult.verification}
+              </p>
+            )}
+          </div>
+        </section>
+      )}
+      {agentResultMissing && (
+        <section className="border-y border-amber/35 bg-amber/[0.035] -mx-5 px-5 py-4">
+          <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-start">
+            <AlertTriangle size={17} className="text-amber flex-shrink-0 mt-0.5" />
+            <div className="flex-1 min-w-0">
+              <h4 className="font-display font-bold text-sm text-white">Agent handoff missing</h4>
+              <p className="text-sm text-dim mt-1">
+                No agent answer, source, deliverable, or verification was recorded for this completion.
+              </p>
+            </div>
+            <button onClick={() => changeStatus("todo")} className="btn-ghost text-xs flex-shrink-0">
+              <RotateCcw size={13} />Reopen for agent
+            </button>
+          </div>
+        </section>
       )}
       {!task.parentTaskId && (
         <div>
@@ -404,6 +508,10 @@ export function Tasks() {
     return tasks;
   }, [tasks, view]);
   const rows = useMemo(() => arrangeTaskRows(visibleTasks, collapsed), [visibleTasks, collapsed]);
+  const pendingResults = useMemo(
+    () => visibleTasks.filter((task) => task.resultPendingReview),
+    [visibleTasks],
+  );
   const mainTaskCount = visibleTasks.filter((task) => !task.parentTaskId).length;
   const subtaskCount = visibleTasks.length - mainTaskCount;
 
@@ -449,15 +557,48 @@ export function Tasks() {
         </select>
       </div>
 
+      {pendingResults.length > 0 && (
+        <section className="border-y border-cyan/30 bg-cyan/[0.02] py-3" aria-label="Agent results ready">
+          <div className="flex items-center gap-2 px-1 mb-2">
+            <ClipboardCheck size={15} className="text-cyan" />
+            <h2 className="font-mono text-xs uppercase tracking-[2px] text-cyan">Agent results ready</h2>
+            <span className="ml-auto badge text-cyan border-cyan/30">{pendingResults.length}</span>
+          </div>
+          <div className="divide-y divide-line">
+            {pendingResults.map((resultTask) => (
+              <button
+                key={resultTask.id}
+                onClick={() => navigate(`/app/tasks/${resultTask.id}`)}
+                className="w-full flex items-center gap-3 px-1 py-2.5 text-left hover:bg-white/[0.025] transition-colors"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-[#e6f2ff] truncate">{resultTask.title}</p>
+                  <p className="text-xs text-dim truncate mt-0.5">{resultTask.latestResultSummary}</p>
+                </div>
+                <span className="text-xs font-mono text-cyan flex items-center gap-1 flex-shrink-0">
+                  Review <ArrowRight size={12} />
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
       {loading ? (
         <div className="text-dim font-mono text-sm animate-pulse">Loading…</div>
       ) : (
         <div className="space-y-2">
-          {rows.map(({ task: t, depth }) => (
+          {rows.map(({ task: t, depth }) => {
+            const resultMissing = isAgentResultMissing(t);
+            const handoffNeedsAttention = !!t.resultPendingReview || resultMissing;
+            const visuallyComplete = t.status === "done" && !handoffNeedsAttention;
+            return (
             <div key={t.id} className={depth ? "relative ml-7 before:content-[''] before:absolute before:-left-4 before:top-0 before:bottom-1/2 before:w-3 before:border-l before:border-b before:border-cyan/25 before:rounded-bl-lg" : ""}>
             <div
               className={`card px-4 py-3 cursor-pointer hover:border-line2 transition-colors flex items-center gap-3
-                ${t.status === "blocked" ? "border-nred/25" : t.status === "done" ? "opacity-60" : ""}
+                ${t.status === "blocked" ? "border-nred/25" : visuallyComplete ? "opacity-60" : ""}
+                ${t.resultPendingReview ? "border-cyan/45 bg-cyan/[0.025]" : ""}
+                ${resultMissing ? "border-amber/35 bg-amber/[0.02]" : ""}
                 ${isOverdue(t.dueDate) && t.status !== "done" ? "border-amber/30" : ""}`}
               onClick={() => navigate(`/app/tasks/${t.id}`)}
             >
@@ -483,15 +624,23 @@ export function Tasks() {
               </button>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className={`font-body font-semibold text-sm ${t.status === "done" ? "line-through text-dim" : "text-[#dbe8fa]"}`}>
+                  <span className={`font-body font-semibold text-sm ${visuallyComplete ? "line-through text-dim" : "text-[#dbe8fa]"}`}>
                     {t.title}
                   </span>
                   <StatusBadge status={t.status} />
                   {t.priority && <PriorityBadge priority={t.priority} />}
                   {t.agentCandidate && <span className="badge text-purple border-purple/30 text-[9px]"><Bot size={8} className="mr-0.5" />agent</span>}
+                  {t.resultPendingReview && <span className="badge text-cyan border-cyan/40 text-[9px]"><ClipboardCheck size={9} className="mr-1" />result ready</span>}
+                  {resultMissing && <span className="badge text-amber border-amber/40 text-[9px]"><AlertTriangle size={9} className="mr-1" />result missing</span>}
                 </div>
                 <div className="flex items-center gap-2 mt-0.5">
                   {t.area && <span className="text-faint text-xs font-mono">{t.area}</span>}
+                  {t.resultPendingReview && t.latestResultSummary && (
+                    <span className="text-cyan/75 text-xs truncate">{t.latestResultSummary}</span>
+                  )}
+                  {resultMissing && (
+                    <span className="text-amber/75 text-xs truncate">No agent outcome was returned</span>
+                  )}
                   {depth === 1 && t.parentTaskTitle && (
                     <span className="text-cyan/60 text-[10px] font-mono truncate">subtask of {t.parentTaskTitle}</span>
                   )}
@@ -512,7 +661,8 @@ export function Tasks() {
               <span className="text-faint text-xs font-mono flex-shrink-0">{relativeTime(t.updatedAt)}</span>
             </div>
             </div>
-          ))}
+            );
+          })}
           {visibleTasks.length === 0 && (
             <div className="text-center py-12 text-dim font-mono text-sm">No tasks found</div>
           )}

@@ -18,6 +18,7 @@ import { agentRouter } from "./routes/agent.js";
 import { integrationsRouter } from "./routes/integrations.js";
 import { notificationsRouter } from "./routes/notifications.js";
 import { startOpenClawDispatcher } from "./openclaw.js";
+import { googleCalendarCallback } from "./google-calendar.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REACT_DIST = join(__dirname, "..", "..", "frontend", "dist");
@@ -54,6 +55,10 @@ app.get("/ui-config", (req, res) => {
   }
   res.json({ success: true, data: { apiBase: `/api/v1`, token: getToken() }, error: null });
 });
+
+// Google redirects here from outside the authenticated API. The one-time,
+// encrypted, expiring OAuth state is the authorization boundary for this route.
+app.get("/oauth/google-calendar/callback", googleCalendarCallback);
 
 /* ---------- API ---------- */
 

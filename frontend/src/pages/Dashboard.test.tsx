@@ -17,6 +17,8 @@ describe("Dashboard navigation", () => {
       if (path === "/settings") return { dashboardRefreshSeconds: "30", reducedMotion: "true" } as any;
       if (path === "/ai/summaries") return [] as any;
       if (path === "/approvals/pending") return [] as any;
+      if (path === "/integrations/google-calendar/status") return { enabled: true, configured: true, connected: true, needsReauth: false, timeZone: "America/Chicago" } as any;
+      if (path === "/integrations/google-calendar/today") return { date: "2026-07-15", timeZone: "America/Chicago", fetchedAt: task.createdAt, calendarSummary: "Primary", events: [{ id: "event_1", title: "Calendar review", start: "2026-07-15T14:00:00-05:00", end: "2026-07-15T14:30:00-05:00", allDay: false, htmlLink: "https://calendar.google.com/calendar/u/0/r/eventedit/one", eventType: "default" }] } as any;
       return {
         generatedAt: "2026-07-15T12:00:00Z",
         summary: { activeProjects: 1, openTasks: 1, blockedItems: 0, ideas: 1, dueToday: 0, overdue: 0, completedToday: 0 },
@@ -38,5 +40,6 @@ describe("Dashboard navigation", () => {
     expect(screen.getByText("Clickable project").closest("a")).toHaveAttribute("href", "/app/projects/project_click");
     expect(screen.getByText("Clickable idea").closest("a")).toHaveAttribute("href", "/app/ideas/idea_click");
     expect(screen.getByText("Clickable deadline").closest("a")).toHaveAttribute("href", "/app/tasks/task_click");
+    expect(screen.getByText("Calendar review").closest("a")).toHaveAttribute("href", "https://calendar.google.com/calendar/u/0/r/eventedit/one");
   });
 });

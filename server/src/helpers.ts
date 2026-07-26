@@ -65,6 +65,7 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction) 
 export const PROJECT_STATUSES = ["planning", "active", "paused", "blocked", "completed", "archived"] as const;
 export const TASK_STATUSES = ["todo", "in_progress", "waiting", "blocked", "done", "archived"] as const;
 export const TASK_SOURCES = ["user", "agent", "fast_capture", "embedded_ai", "webhook", "idea_conversion", "seed"] as const;
+export const TASK_COMPLETION_MODES = ["user", "agent_result", "agent_approved"] as const;
 export const IDEA_STATUSES = ["captured", "reviewing", "possible", "converted", "archived"] as const;
 export const PRIORITIES = ["low", "medium", "high", "urgent"] as const;
 export const NOTE_TYPES = ["note", "progress", "decision", "blocker", "agent_update"] as const;
@@ -122,6 +123,7 @@ export function parseRow<T extends Record<string, any>>(row: T | undefined): any
     try { out.tags = JSON.parse(out.tags); } catch { out.tags = []; }
   }
   if ("agentCandidate" in out) out.agentCandidate = !!out.agentCandidate;
+  if ("resultPendingReview" in out) out.resultPendingReview = !!out.resultPendingReview;
   return out;
 }
 

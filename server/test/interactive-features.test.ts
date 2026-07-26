@@ -80,9 +80,9 @@ test("schema migrations are idempotent and include interactive records", () => {
   const approvalColumns = db.prepare("PRAGMA table_info(agent_approvals)").all() as any[];
   assert.ok(approvalColumns.some((column) => column.name === "resolutionNote"));
   const tables = db.prepare(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('notifications','gordon_chat_messages') ORDER BY name"
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('notifications','gordon_chat_messages','task_results') ORDER BY name"
   ).all() as any[];
-  assert.deepEqual(tables.map((row) => row.name), ["gordon_chat_messages", "notifications"]);
+  assert.deepEqual(tables.map((row) => row.name), ["gordon_chat_messages", "notifications", "task_results"]);
 });
 
 test("chat proxy fixes the Gordon target, streams, persists, and protects the Gateway credential", async () => {

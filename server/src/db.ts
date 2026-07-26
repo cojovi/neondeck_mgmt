@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   area TEXT,
   parentTaskId TEXT REFERENCES tasks(id) ON DELETE SET NULL,
   source TEXT NOT NULL DEFAULT 'user',
+  completionMode TEXT,
   status TEXT NOT NULL DEFAULT 'todo',
   priority TEXT,
   dueDate TEXT,
@@ -154,6 +155,19 @@ CREATE TABLE IF NOT EXISTS notifications (
   readAt TEXT
 );
 
+CREATE TABLE IF NOT EXISTS task_results (
+  id TEXT PRIMARY KEY,
+  taskId TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  agentName TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  details TEXT,
+  links TEXT NOT NULL DEFAULT '[]',
+  nextSteps TEXT NOT NULL DEFAULT '[]',
+  verification TEXT,
+  createdAt TEXT NOT NULL,
+  reviewedAt TEXT
+);
+
 CREATE TABLE IF NOT EXISTS gordon_chat_messages (
   id TEXT PRIMARY KEY,
   conversationId TEXT NOT NULL,
@@ -165,6 +179,26 @@ CREATE TABLE IF NOT EXISTS gordon_chat_messages (
   createdAt TEXT NOT NULL,
   updatedAt TEXT NOT NULL,
   completedAt TEXT
+);
+
+CREATE TABLE IF NOT EXISTS google_calendar_connection (
+  id TEXT PRIMARY KEY,
+  encryptedCredentials TEXT NOT NULL,
+  calendarId TEXT NOT NULL DEFAULT 'primary',
+  calendarSummary TEXT,
+  calendarTimeZone TEXT,
+  connectedAt TEXT NOT NULL,
+  updatedAt TEXT NOT NULL,
+  lastSuccessfulSyncAt TEXT,
+  lastError TEXT
+);
+
+CREATE TABLE IF NOT EXISTS google_oauth_states (
+  state TEXT PRIMARY KEY,
+  encryptedCodeVerifier TEXT NOT NULL,
+  returnPath TEXT NOT NULL DEFAULT '/app/settings',
+  createdAt TEXT NOT NULL,
+  expiresAt TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_notes_parent ON notes(parentType, parentId);
@@ -179,7 +213,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_webhook_outbox_queued_dedupe
   ON webhook_outbox(dedupeKey) WHERE status = 'queued';
 CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(createdAt DESC);
 CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(readAt, createdAt DESC);
+CREATE INDEX IF NOT EXISTS idx_task_results_task ON task_results(taskId, createdAt DESC);
+CREATE INDEX IF NOT EXISTS idx_task_results_unreviewed ON task_results(reviewedAt, createdAt DESC);
 CREATE INDEX IF NOT EXISTS idx_gordon_chat_conversation ON gordon_chat_messages(conversationId, createdAt);
+CREATE INDEX IF NOT EXISTS idx_google_oauth_states_expiry ON google_oauth_states(expiresAt);
 `);
 
 // Lightweight, idempotent migrations for existing local databases.
@@ -194,6 +231,9 @@ if (!taskColumns.some((column) => column.name === "source")) {
       SELECT targetId FROM agent_actions
       WHERE actionType = 'create' AND targetType = 'task' AND targetId IS NOT NULL
     )`);
+}
+if (!taskColumns.some((column) => column.name === "completionMode")) {
+  db.exec("ALTER TABLE tasks ADD COLUMN completionMode TEXT");
 }
 db.exec("CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parentTaskId)");
 db.exec("CREATE INDEX IF NOT EXISTS idx_tasks_source ON tasks(source)");
@@ -226,6 +266,7 @@ const defaults: Record<string, string> = {
   captureAutoClassify: "true",
   captureAutoBreakdown: "true",
   browserNotificationsEnabled: "false",
+  shareTodayScheduleWithGordon: "false",
 };
 const insertSetting = db.prepare(
   "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)"

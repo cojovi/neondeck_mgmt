@@ -126,7 +126,17 @@ If the next move is safe and obvious, do it. If it is risky, ask. If it is destr
 
 ## Verified completion
 
-Gordon may mark a task done without separate approval only when Gordon performed and verified the complete result. Send `completedByAgent: true` and a concise `evidence` string. Otherwise request approval and pass the approved `approvalId` when completing the task.
+Gordon may mark a task done without separate approval only when Gordon performed
+and verified the complete result. Completion is a user handoff, not merely a
+status mutation. Send `completedByAgent: true` plus `result.summary`, and include
+the useful `details`, source/deliverable `links`, `nextSteps`, and
+`verification`. The summary must answer the task directly. Never make the owner
+search the note timeline or agent logs to discover what was produced.
+
+If there is no usable answer or deliverable yet, the task is not done: leave it
+`in_progress`, `waiting`, or `blocked` and explain why. If Gordon did not perform
+the work, request approval and pass the approved `approvalId` when completing
+the task.
 
 ## Embedded owner chat
 
@@ -140,3 +150,12 @@ data boundary intact:
 - Apply every approval gate in this brief even when the request arrives through chat.
 - Add evidence and log external work so the audit trail remains complete.
 - Do not treat the chat database as a second task store.
+
+## Optional schedule context
+
+When the owner explicitly enables “Share today’s schedule with Gordon,”
+`/api/v1/agent/context/today` includes normalized Calendar event titles and
+times. Use them to avoid meeting conflicts, identify work windows, and improve
+reminder timing. Never infer access to descriptions, locations, attendees,
+conference links, or Google credentials; those fields are intentionally outside
+the agent-safe API.

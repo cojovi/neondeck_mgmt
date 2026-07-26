@@ -22,7 +22,9 @@ Gordon uses the separate `GORDON_API_TOKEN`, which is accepted only under
 { "success": false, "data": null,    "error": { "code": "VALIDATION_ERROR", "message": "…" } }
 ```
 
-**Error codes:** `UNAUTHORIZED` (401), `NOT_FOUND` (404), `VALIDATION_ERROR` (400), `FORBIDDEN` (403), `INTERNAL_ERROR` (500).
+**Error codes:** `UNAUTHORIZED` (401), `NOT_FOUND` (404), `VALIDATION_ERROR`
+(400), `FORBIDDEN` (403), conflict codes such as `TASK_ALREADY_DONE` (409),
+and `INTERNAL_ERROR` (500).
 
 **Deletes are soft.** `DELETE` on projects/tasks/ideas archives the record. Only notes and attachments hard-delete.
 
@@ -91,12 +93,13 @@ See [DASHBOARD.md](./DASHBOARD.md) for the full shape and selection rules.
 | Method | Path | Description |
 |---|---|---|
 | GET | `/tasks` | List. Filters: `status`, `area`, `priority`, `q`, `dueBefore`, `agentCandidate=true`, `includeArchived=true`, `topLevel=true`, `parentTaskId` |
-| GET | `/tasks/:id` | One task including `parentTask`, `subtasks`, `notes`, and `attachments` |
+| GET | `/tasks/:id` | One task including `parentTask`, `subtasks`, `notes`, `attachments`, and agent `results` |
 | POST | `/tasks` | Create. Required: `title` |
 | PATCH | `/tasks/:id` | Partial update |
 | DELETE | `/tasks/:id` | Soft-archive |
 | POST | `/tasks/:id/archive` | Archive |
 | POST | `/tasks/:id/complete` | Mark done |
+| POST | `/tasks/:id/results/:resultId/review` | Acknowledge an agent result and its completion notification |
 | GET/POST | `/tasks/:id/notes` | Notes / add note |
 | GET/POST | `/tasks/:id/attachments` | Attachments |
 
@@ -104,8 +107,9 @@ Task create and patch bodies accept `parentTaskId`. Omit it or send `null` for a
 main task; send an existing top-level task ID for a subtask. Task list/detail
 responses include derived `parentTaskTitle`, `subtaskCount`, and
 `completedSubtaskCount`. `source` records task provenance and derived
-`subtaskPlanSource` identifies who created the active child plan. Only one
-hierarchy level is supported.
+`subtaskPlanSource` identifies who created the active child plan. Responses also
+include the latest agent result summary and `resultPendingReview`; full result
+history is returned from task detail. Only one hierarchy level is supported.
 
 Completing a main task with open subtasks returns `VALIDATION_ERROR`; complete or
 archive the children first.
@@ -184,7 +188,7 @@ marking one read only sets its `readAt` timestamp.
 | POST | `/notifications/:id/read` | Mark one notification read |
 | POST | `/notifications/read-all` | Mark every unread notification read |
 
-Notifications are generated for verified Gordon completions, Gordon blockers,
+Notifications are generated for verified Gordon result handoffs, Gordon blockers,
 new approval requests, terminal integration failures, and completed Gordon chat
 replies. A dedupe key prevents duplicate alerts for the same transition.
 
@@ -236,7 +240,8 @@ with the raw text as title. `classified: false` and `aiError` are set in that ca
 
 Patchable keys: `dashboardRefreshSeconds`, `animationSpeed`, `reducedMotion`,
 `defaultDashboardMode`, `aiProvider`, `aiApiKey`, `aiModel`, `aiBaseUrl`,
-`captureAutoClassify`, `captureAutoBreakdown`, `browserNotificationsEnabled`.
+`captureAutoClassify`, `captureAutoBreakdown`, `browserNotificationsEnabled`,
+`shareTodayScheduleWithGordon`.
 
 Browser notification permission is requested only from the Settings UI after an
 explicit user action. Browser notifications require an open Key of Solomon tab.
@@ -268,6 +273,26 @@ always selects `openclaw/main`, uses the stable Gordon session key, and does not
 accept browser-selected agents, models, system prompts, tools, or headers. The
 OpenClaw Gateway token remains server-only. Inputs are limited to 8,000
 characters and concurrent turns return `409 CHAT_BUSY`.
+
+## Google Calendar integration
+
+These routes require the full local token; the Gordon token is rejected. The
+OAuth callback is the sole exception: it is outside `/api/v1` and is protected
+by a one-time, encrypted, ten-minute state plus PKCE verifier.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/integrations/google-calendar/status` | Enabled/configured/connected state, safe calendar label/time zone, last sync and redacted error |
+| POST | `/integrations/google-calendar/connect` | Create the fixed Google read-only authorization URL |
+| GET | `/integrations/google-calendar/today` | Sanitized current-day events from the primary calendar |
+| GET | `/integrations/google-calendar/today?refresh=true` | Bypass the one-minute event cache |
+| POST | `/integrations/google-calendar/disconnect` | Revoke when reachable, remove local credentials, and disable Gordon sharing |
+
+`GET /oauth/google-calendar/callback` exchanges Google's authorization code and
+redirects to `/app/settings`. Event responses contain only `id`, title,
+start/end, all-day state, safe Google Calendar link, and event type. OAuth
+tokens, descriptions, locations, attendees, organizers, conference data, and
+attachments are never returned to the browser.
 
 ## Stable UI detail routes
 

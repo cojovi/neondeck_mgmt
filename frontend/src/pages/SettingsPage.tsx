@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
-import { Bell, Save, Eye, EyeOff } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { AlertTriangle, Bell, CalendarDays, CheckCircle2, Eye, EyeOff, Link2Off, RefreshCw, Save } from "lucide-react";
 import { api } from "../lib/api";
-import type { Settings } from "../lib/types";
+import type { GoogleCalendarIntegrationStatus, GoogleCalendarToday, Settings } from "../lib/types";
 import { useToast } from "../components/ui/Toast";
 
 const AI_PROVIDERS = [
@@ -24,11 +25,34 @@ export function SettingsPage() {
   const [settings, setSettings] = useState<Partial<Settings>>({});
   const [showKey, setShowKey] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [calendar, setCalendar] = useState<GoogleCalendarIntegrationStatus | null>(null);
+  const [calendarBusy, setCalendarBusy] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const handledCallback = useRef(false);
   const { toast } = useToast();
 
   useEffect(() => {
-    api.get<Settings>("/settings").then(setSettings);
+    Promise.all([
+      api.get<Settings>("/settings"),
+      api.get<GoogleCalendarIntegrationStatus>("/integrations/google-calendar/status"),
+    ]).then(([savedSettings, calendarStatus]) => {
+      setSettings(savedSettings);
+      setCalendar(calendarStatus);
+    }).catch((error) => toast(error.message, true));
   }, []);
+
+  useEffect(() => {
+    if (handledCallback.current) return;
+    const outcome = searchParams.get("googleCalendar");
+    if (!outcome) return;
+    handledCallback.current = true;
+    if (outcome === "connected") toast("Google Calendar connected");
+    else toast(`Google Calendar connection failed (${searchParams.get("code") || "OAUTH_FAILED"})`, true);
+    const next = new URLSearchParams(searchParams);
+    next.delete("googleCalendar");
+    next.delete("code");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams, toast]);
 
   const set = (k: string, v: string) => setSettings((s) => ({ ...s, [k]: v }));
 
@@ -53,6 +77,48 @@ export function SettingsPage() {
     set("browserNotificationsEnabled", enabled ? "true" : "false");
     window.dispatchEvent(new CustomEvent("browser-notification-setting-changed", { detail: enabled }));
     toast(enabled ? "Browser notifications enabled" : "Notification permission was not granted", !enabled);
+  }
+
+  async function connectGoogleCalendar() {
+    setCalendarBusy(true);
+    try {
+      const result = await api.post<{ authorizationUrl: string }>("/integrations/google-calendar/connect", { returnPath: "/app/settings" });
+      window.location.assign(result.authorizationUrl);
+    } catch (error: any) {
+      toast(error.message, true);
+      setCalendarBusy(false);
+    }
+  }
+
+  async function disconnectCalendar() {
+    if (!window.confirm("Disconnect Google Calendar from Key of Solomon? Your task data and Google events will not be changed.")) return;
+    setCalendarBusy(true);
+    try {
+      await api.post("/integrations/google-calendar/disconnect", {});
+      set("shareTodayScheduleWithGordon", "false");
+      const saved = await api.patch<Settings>("/settings", { shareTodayScheduleWithGordon: "false" });
+      setSettings(saved);
+      setCalendar(await api.get<GoogleCalendarIntegrationStatus>("/integrations/google-calendar/status"));
+      toast("Google Calendar disconnected");
+    } catch (error: any) {
+      toast(error.message, true);
+    } finally {
+      setCalendarBusy(false);
+    }
+  }
+
+  async function refreshCalendar() {
+    setCalendarBusy(true);
+    try {
+      await api.get<GoogleCalendarToday>("/integrations/google-calendar/today?refresh=true");
+      setCalendar(await api.get<GoogleCalendarIntegrationStatus>("/integrations/google-calendar/status"));
+      toast("Today's calendar refreshed");
+    } catch (error: any) {
+      toast(error.message, true);
+      setCalendar(await api.get<GoogleCalendarIntegrationStatus>("/integrations/google-calendar/status").catch(() => calendar));
+    } finally {
+      setCalendarBusy(false);
+    }
   }
 
   return (
@@ -82,6 +148,63 @@ export function SettingsPage() {
             onChange={(e) => set("reducedMotion", e.target.checked ? "true" : "false")} />
           <span className="text-sm text-dim">Reduced motion</span>
         </label>
+      </section>
+
+      <section className="card p-6 space-y-4">
+        <div className="flex items-center justify-between gap-4">
+          <div className="zone-title"><span className="zone-dot bg-lime" />Google Calendar</div>
+          {calendar ? (
+            <span className={`badge ${calendar.connected && !calendar.needsReauth ? "text-lime border-lime/30" : calendar.configured ? "text-amber border-amber/30" : "text-nred border-nred/30"}`}>
+              {calendar.connected && !calendar.needsReauth ? "connected" : calendar.needsReauth ? "reconnect" : calendar.configured ? "ready" : "setup needed"}
+            </span>
+          ) : <span className="badge text-faint border-line">checking</span>}
+        </div>
+
+        {calendar && !calendar.configured ? (
+          <div className="rounded-xl border border-nred/25 bg-nred/[0.05] p-4 flex items-start gap-3">
+            <AlertTriangle size={18} className="text-nred mt-0.5 flex-shrink-0" />
+            <div>
+              <p className="text-sm font-semibold text-[#e6f2ff]">Calendar server setup is incomplete</p>
+              <p className="text-xs text-dim mt-1">
+                {calendar.enabled ? `Add ${calendar.missingConfiguration.join(", ")} to the MacBook .env, then restart Key of Solomon.` : "Set GOOGLE_CALENDAR_ENABLED=true in the MacBook .env, then restart Key of Solomon."}
+              </p>
+            </div>
+          </div>
+        ) : calendar?.connected ? (
+          <>
+            <div className="rounded-xl border border-lime/20 bg-lime/[0.035] p-4 flex items-start justify-between gap-4">
+              <div className="flex items-start gap-3 min-w-0">
+                {calendar.needsReauth ? <AlertTriangle size={20} className="text-amber mt-0.5 flex-shrink-0" /> : <CheckCircle2 size={20} className="text-lime mt-0.5 flex-shrink-0" />}
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#e6f2ff] truncate">{calendar.calendarSummary || "Primary Google Calendar"}</p>
+                  <p className="font-mono text-[11px] text-faint mt-1">{calendar.timeZone}{calendar.lastSuccessfulSyncAt ? ` · synced ${new Date(calendar.lastSuccessfulSyncAt).toLocaleString()}` : ""}</p>
+                  {calendar.lastError && <p className="text-xs text-amber mt-2">{calendar.lastError}</p>}
+                </div>
+              </div>
+              <div className="flex gap-2 flex-shrink-0">
+                <button type="button" onClick={refreshCalendar} disabled={calendarBusy || calendar.needsReauth} className="btn-ghost text-xs" title="Refresh today's events"><RefreshCw size={13} />Refresh</button>
+                {calendar.needsReauth ? <button type="button" onClick={connectGoogleCalendar} disabled={calendarBusy} className="btn-cyan text-xs">Reconnect</button> : null}
+              </div>
+            </div>
+            <label className="flex items-start gap-3 cursor-pointer rounded-xl border border-line px-4 py-3 hover:border-lime/25 transition-colors">
+              <input type="checkbox" className="accent-lime mt-1" checked={settings.shareTodayScheduleWithGordon === "true"}
+                onChange={(event) => set("shareTodayScheduleWithGordon", event.target.checked ? "true" : "false")} />
+              <span>
+                <span className="text-sm font-semibold text-[#e6f2ff] block">Share today’s schedule with Gordon</span>
+                <span className="text-xs text-dim mt-1 block">Opt in to title-and-time context only. Descriptions, locations, attendees, conference links, and Google credentials remain private.</span>
+              </span>
+            </label>
+            <button type="button" onClick={disconnectCalendar} disabled={calendarBusy} className="btn-danger text-xs"><Link2Off size={13} />Disconnect Google Calendar</button>
+          </>
+        ) : (
+          <div className="rounded-xl border border-line p-4 flex items-start justify-between gap-5">
+            <div className="flex items-start gap-3">
+              <CalendarDays size={20} className="text-lime mt-0.5 flex-shrink-0" />
+              <div><p className="text-sm font-semibold text-[#e6f2ff]">Authorize read-only Calendar access</p><p className="text-xs text-dim mt-1">Google will open an account chooser. Key of Solomon requests only permission to read events and stores the refresh token encrypted on this MacBook.</p></div>
+            </div>
+            <button type="button" onClick={connectGoogleCalendar} disabled={calendarBusy || !calendar?.configured} className="btn-lime text-xs flex-shrink-0">Connect Google Calendar</button>
+          </div>
+        )}
       </section>
 
       <section className="card p-6 space-y-4">

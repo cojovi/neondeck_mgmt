@@ -186,6 +186,7 @@ const SETTING_KEYS = [
   "captureAutoClassify",
   "captureAutoBreakdown",
   "browserNotificationsEnabled",
+  "shareTodayScheduleWithGordon",
 ];
 
 settingsRouter.get("/", (_req, res) => {
